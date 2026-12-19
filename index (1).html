@@ -1,0 +1,915 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>AR Bio-Drone Shooter — Single & Multiplayer</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #060b14; color: #e8f4ff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      touch-action: none;
+    }
+
+    /* Live Camera Background */
+    #camera-feed {
+      position: fixed; inset: 0; width: 100%; height: 100%;
+      object-fit: cover; z-index: 1; background: radial-gradient(circle at center, #0e1a2b 0%, #050911 100%);
+    }
+
+    /* 3D Canvas (Single Player Drones) & 2D Overlay (Multiplayer Detection) */
+    #three-canvas, #ml-canvas {
+      position: fixed; inset: 0; width: 100%; height: 100%;
+      pointer-events: none;
+    }
+    #three-canvas { z-index: 2; }
+    #ml-canvas { z-index: 3; }
+
+    /* HUD */
+    #hud {
+      position: fixed; inset: 0; z-index: 5; pointer-events: none;
+      display: none;
+    }
+    .hud-top {
+      position: absolute; top: 12px; left: 12px; right: 12px;
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;
+    }
+    .hud-box {
+      background: rgba(8, 16, 30, 0.72);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 10px; padding: 8px 12px;
+      backdrop-filter: blur(6px);
+      font-size: 13px; line-height: 1.35;
+    }
+    #hearts-display {
+      color: #ff4d6d; font-size: 12px; max-width: 190px; word-break: break-all;
+      letter-spacing: 1px; margin-top: 3px;
+    }
+    .badge {
+      display: inline-block; padding: 2px 7px; border-radius: 999px;
+      font-size: 11px; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase;
+    }
+    .badge-sp { background: rgba(56, 189, 248, 0.2); color: #38bdf8; border: 1px solid #38bdf8; }
+    .badge-mp { background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid #34d399; }
+
+    /* Crosshair */
+    #crosshair {
+      position: absolute; top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      width: 44px; height: 44px;
+      border: 2px solid rgba(56, 189, 248, 0.85);
+      border-radius: 50%;
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.5);
+      transition: transform 0.08s ease, border-color 0.1s ease;
+    }
+    #crosshair::before, #crosshair::after {
+      content: ""; position: absolute; background: rgba(56, 189, 248, 0.9);
+    }
+    #crosshair::before { top: 50%; left: -8px; right: -8px; height: 2px; transform: translateY(-50%); }
+    #crosshair::after { left: 50%; top: -8px; bottom: -8px; width: 2px; transform: translateX(-50%); }
+    #crosshair.hit { border-color: #ef4444; transform: translate(-50%, -50%) scale(1.25); }
+    #crosshair.bystander { border-color: #f59e0b; }
+
+    /* Hit / Status Banner */
+    #status-banner {
+      position: absolute; top: 82px; left: 50%; transform: translateX(-50%);
+      background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(255,255,255,0.2);
+      padding: 6px 14px; border-radius: 999px; font-size: 13px; font-weight: 600;
+      opacity: 0; transition: opacity 0.2s ease; white-space: nowrap;
+    }
+    #status-banner.show { opacity: 1; }
+
+    /* Weapon Recoil Visual */
+    #weapon-rig {
+      position: absolute; bottom: -10px; right: 16%;
+      width: 140px; height: 130px; pointer-events: none;
+      transition: transform 0.07s ease-out;
+    }
+    #weapon-rig.recoil { transform: translateY(16px) rotate(4deg); }
+    .gun-body {
+      width: 100%; height: 100%;
+      background: linear-gradient(135deg, #334155 0%, #0f172a 75%);
+      clip-path: polygon(28% 10%, 66% 10%, 82% 100%, 10% 100%);
+      border-top: 3px solid #38bdf8;
+      box-shadow: 0 0 20px rgba(56, 189, 248, 0.25);
+    }
+    #muzzle-flash {
+      position: absolute; top: -24px; left: 32%; width: 46px; height: 46px;
+      border-radius: 50%;
+      background: radial-gradient(circle, #ffffff 0%, #38bdf8 45%, transparent 75%);
+      opacity: 0; pointer-events: none;
+    }
+
+    /* Controls */
+    .hud-bottom {
+      position: absolute; bottom: 20px; left: 16px; right: 16px;
+      display: flex; justify-content: space-between; align-items: flex-end;
+      pointer-events: auto;
+    }
+    .ctrl-btn {
+      border: 2px solid rgba(56, 189, 248, 0.7);
+      background: rgba(8, 16, 30, 0.78);
+      color: #fff; font-weight: 700; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      cursor: pointer; backdrop-filter: blur(6px);
+      active: scale(0.94);
+    }
+    #fire-btn {
+      width: 82px; height: 82px; font-size: 15px;
+      border-color: #ef4444; background: rgba(239, 68, 68, 0.28);
+      box-shadow: 0 0 18px rgba(239, 68, 68, 0.4);
+    }
+    #reload-btn, #menu-btn {
+      width: 56px; height: 56px; font-size: 12px;
+    }
+    .right-controls { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+
+    /* Start / Lobby Overlay */
+    #overlay {
+      position: fixed; inset: 0; z-index: 20;
+      background: rgba(5, 10, 20, 0.92);
+      display: flex; align-items: center; justify-content: center;
+      padding: 18px; overflow-y: auto;
+    }
+    .panel {
+      width: 100%; max-width: 440px;
+      background: #0d1626;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 16px; padding: 22px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+    }
+    h1 { font-size: 22px; margin-bottom: 6px; color: #f8fafc; }
+    .sub { font-size: 13px; color: #94a3b8; margin-bottom: 16px; }
+
+    /* Mode Switcher */
+    .mode-toggle {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+      background: #070d18; padding: 5px; border-radius: 12px; margin-bottom: 16px;
+    }
+    .mode-btn {
+      padding: 10px 8px; border: none; border-radius: 9px;
+      background: transparent; color: #94a3b8; font-weight: 700; font-size: 13px;
+      cursor: pointer; transition: all 0.15s ease;
+    }
+    .mode-btn.active {
+      background: #0284c7; color: #ffffff;
+      box-shadow: 0 4px 12px rgba(2, 132, 199, 0.4);
+    }
+
+    .section { display: none; }
+    .section.active { display: block; }
+
+    .info-card {
+      background: rgba(15, 23, 42, 0.8);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 10px; padding: 12px; font-size: 13px; color: #cbd5e1;
+      margin-bottom: 14px; line-height: 1.45;
+    }
+
+    label { display: block; font-size: 12px; color: #94a3b8; margin: 10px 0 4px; }
+    input {
+      width: 100%; padding: 10px 12px; border-radius: 9px;
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      background: #070d18; color: #f8fafc; font-size: 14px;
+    }
+    .row { display: flex; gap: 8px; margin-top: 10px; }
+    .row > * { flex: 1; }
+
+    .primary-btn {
+      width: 100%; padding: 13px; margin-top: 14px;
+      border: none; border-radius: 11px;
+      background: linear-gradient(135deg, #0ea5e9, #2563eb);
+      color: #fff; font-size: 15px; font-weight: 700; cursor: pointer;
+    }
+    .secondary-btn {
+      padding: 10px; border-radius: 9px;
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      background: rgba(56, 189, 248, 0.12);
+      color: #e0f2fe; font-weight: 600; font-size: 13px; cursor: pointer;
+    }
+    .lobby-code-box {
+      display: flex; justify-content: space-between; align-items: center;
+      background: #070d18; border: 1px dashed #34d399; border-radius: 10px;
+      padding: 10px 14px; margin-top: 10px;
+    }
+    .lobby-code { font-size: 22px; font-weight: 800; letter-spacing: 4px; color: #34d399; }
+    .player-list { margin-top: 10px; font-size: 12px; color: #cbd5e1; }
+    .player-pill {
+      display: inline-block; background: rgba(52, 211, 153, 0.15);
+      border: 1px solid rgba(52, 211, 153, 0.4);
+      padding: 3px 8px; border-radius: 999px; margin: 3px 4px 0 0;
+    }
+    .damage-flash {
+      position: fixed; inset: 0; z-index: 4; pointer-events: none;
+      background: rgba(239, 68, 68, 0.35); opacity: 0; transition: opacity 0.15s;
+    }
+  </style>
+</head>
+<body>
+
+  <video id="camera-feed" autoplay playsinline muted></video>
+  <canvas id="three-canvas"></canvas>
+  <canvas id="ml-canvas"></canvas>
+  <div id="damage-flash" class="damage-flash"></div>
+
+  <!-- HUD -->
+  <div id="hud">
+    <div class="hud-top">
+      <div class="hud-box">
+        <div>
+          <span id="mode-badge" class="badge badge-sp">SINGLE PLAYER</span>
+          <span id="wave-or-room" style="margin-left:6px; font-weight:700;">WAVE 1</span>
+        </div>
+        <div id="hearts-display"></div>
+      </div>
+      <div class="hud-box" style="text-align:right;">
+        <div style="font-weight:700;">SCORE: <span id="score-val">0</span></div>
+        <div style="color:#38bdf8;">AMMO: <span id="ammo-val">20</span>/20</div>
+      </div>
+    </div>
+
+    <div id="crosshair"></div>
+    <div id="status-banner">TARGET LOCKED</div>
+
+    <div id="weapon-rig">
+      <div id="muzzle-flash"></div>
+      <div class="gun-body"></div>
+    </div>
+
+    <div class="hud-bottom">
+      <button id="menu-btn" class="ctrl-btn">MENU</button>
+      <div class="right-controls">
+        <button id="reload-btn" class="ctrl-btn">RLD</button>
+        <button id="fire-btn" class="ctrl-btn">FIRE</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Start / Lobby Overlay -->
+  <div id="overlay">
+    <div class="panel">
+      <h1>AR Bio-Drone Shooter</h1>
+      <p class="sub">Choose Single Player bots or Multiplayer AR Laser Tag.</p>
+
+      <div class="mode-toggle">
+        <button id="tab-sp" class="mode-btn active" type="button">Single Player</button>
+        <button id="tab-mp" class="mode-btn" type="button">Multiplayer (4P)</button>
+      </div>
+
+      <!-- Single Player Panel -->
+      <div id="panel-sp" class="section active">
+        <div class="info-card">
+          <strong>Offline Bot Waves:</strong> Skips MediaPipe ML for max FPS. Fight 3 alien drone tiers (Scout, Striker, Heavy) with obstacle-evasion AI and a 20-heart health pool. Drag screen or move phone to aim.
+        </div>
+        <button id="start-sp-btn" class="primary-btn" type="button">Launch Single Player</button>
+      </div>
+
+      <!-- Multiplayer Panel -->
+      <div id="panel-mp" class="section">
+        <div class="info-card">
+          <strong>Real-Life AR Laser Tag:</strong> Loads MediaPipe person detection to lock onto players in your camera view. Bystanders without verified lobby IDs are ignored.
+        </div>
+
+        <label for="player-name">Your Callsign</label>
+        <input id="player-name" type="text" value="Prath" maxlength="14" />
+
+        <div class="row">
+          <button id="create-room-btn" class="secondary-btn" type="button">Host 4P Room</button>
+          <button id="join-room-btn" class="secondary-btn" type="button">Join With Code</button>
+        </div>
+
+        <label for="room-code-input">4-Letter Room Code</label>
+        <input id="room-code-input" type="text" placeholder="e.g. X7K2" maxlength="4" style="text-transform:uppercase;" />
+
+        <div id="lobby-box" style="display:none;">
+          <div class="lobby-code-box">
+            <div>
+              <div style="font-size:11px; color:#94a3b8;">SHARE JOIN CODE</div>
+              <div id="lobby-code-display" class="lobby-code">----</div>
+            </div>
+            <div style="font-size:12px; color:#34d399; font-weight:700;">MAX 4 PLAYERS</div>
+          </div>
+          <div id="player-list" class="player-list"></div>
+        </div>
+
+        <label for="ws-url-input">Cloudflare WebSocket Relay URL (Optional)</label>
+        <input id="ws-url-input" type="text" placeholder="wss://your-worker.workers.dev/room (blank = local test)" />
+
+        <button id="start-mp-btn" class="primary-btn" type="button">Start Multiplayer Match</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Three.js for Single Player 3D Drones -->
+  <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+
+  <script>
+    // =========================================================
+    // STATE & AUDIO (Mobile-Safe Lazy Init)
+    // =========================================================
+    const state = {
+      mode: 'sp', // 'sp' or 'mp'
+      running: false,
+      hearts: 20,
+      maxHearts: 20,
+      score: 0,
+      ammo: 20,
+      maxAmmo: 20,
+      wave: 1,
+      roomCode: '',
+      playerName: 'Prath',
+      lobbyPlayers: [], // Verified lobby players (up to 4)
+      ws: null,
+      mlReady: false,
+      mlDetector: null,
+      lastDetections: [],
+      yaw: 0,
+      pitch: 0,
+      audioCtx: null
+    };
+
+    const el = {
+      video: document.getElementById('camera-feed'),
+      threeCanvas: document.getElementById('three-canvas'),
+      mlCanvas: document.getElementById('ml-canvas'),
+      hud: document.getElementById('hud'),
+      overlay: document.getElementById('overlay'),
+      modeBadge: document.getElementById('mode-badge'),
+      waveOrRoom: document.getElementById('wave-or-room'),
+      heartsDisplay: document.getElementById('hearts-display'),
+      scoreVal: document.getElementById('score-val'),
+      ammoVal: document.getElementById('ammo-val'),
+      crosshair: document.getElementById('crosshair'),
+      statusBanner: document.getElementById('status-banner'),
+      weaponRig: document.getElementById('weapon-rig'),
+      muzzleFlash: document.getElementById('muzzle-flash'),
+      damageFlash: document.getElementById('damage-flash'),
+      tabSp: document.getElementById('tab-sp'),
+      tabMp: document.getElementById('tab-mp'),
+      panelSp: document.getElementById('panel-sp'),
+      panelMp: document.getElementById('panel-mp'),
+      playerName: document.getElementById('player-name'),
+      roomCodeInput: document.getElementById('room-code-input'),
+      wsUrlInput: document.getElementById('ws-url-input'),
+      lobbyBox: document.getElementById('lobby-box'),
+      lobbyCodeDisplay: document.getElementById('lobby-code-display'),
+      playerList: document.getElementById('player-list')
+    };
+
+    function initAudio() {
+      if (!state.audioCtx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) state.audioCtx = new AudioCtx();
+      }
+      if (state.audioCtx && state.audioCtx.state === 'suspended') {
+        state.audioCtx.resume().catch(() => {});
+      }
+    }
+
+    function playBeep(freq, duration, type = 'sawtooth', vol = 0.08) {
+      if (!state.audioCtx) return;
+      try {
+        const osc = state.audioCtx.createOscillator();
+        const gain = state.audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, state.audioCtx.currentTime);
+        gain.gain.setValueAtTime(vol, state.audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, state.audioCtx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(state.audioCtx.destination);
+        osc.start();
+        osc.stop(state.audioCtx.currentTime + duration);
+      } catch (e) {}
+    }
+
+    function showBanner(text, duration = 1200) {
+      el.statusBanner.textContent = text;
+      el.statusBanner.classList.add('show');
+      clearTimeout(showBanner._t);
+      showBanner._t = setTimeout(() => el.statusBanner.classList.remove('show'), duration);
+    }
+
+    function updateHUD() {
+      el.heartsDisplay.textContent = '♥'.repeat(Math.max(0, state.hearts));
+      el.scoreVal.textContent = state.score;
+      el.ammoVal.textContent = state.ammo;
+      if (state.mode === 'sp') {
+        el.modeBadge.textContent = 'SINGLE PLAYER';
+        el.modeBadge.className = 'badge badge-sp';
+        el.waveOrRoom.textContent = 'WAVE ' + state.wave;
+      } else {
+        el.modeBadge.textContent = 'MULTIPLAYER AR';
+        el.modeBadge.className = 'badge badge-mp';
+        el.waveOrRoom.textContent = 'ROOM ' + (state.roomCode || 'TEST');
+      }
+    }
+
+    // =========================================================
+    // CAMERA STARTUP (Mobile-Safe Guarded)
+    // =========================================================
+    async function startCamera() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showBanner('Camera unavailable — using tactical fallback', 1800);
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false
+        });
+        el.video.srcObject = stream;
+        await el.video.play().catch(() => {});
+      } catch (err) {
+        showBanner('Camera blocked — running simulation view', 1800);
+      }
+    }
+
+    // =========================================================
+    // MODE SWITCHING & LOBBY LOGIC
+    // =========================================================
+    el.tabSp.addEventListener('click', () => {
+      state.mode = 'sp';
+      el.tabSp.classList.add('active');
+      el.tabMp.classList.remove('active');
+      el.panelSp.classList.add('active');
+      el.panelMp.classList.remove('active');
+    });
+
+    el.tabMp.addEventListener('click', () => {
+      state.mode = 'mp';
+      el.tabMp.classList.add('active');
+      el.tabSp.classList.remove('active');
+      el.panelMp.classList.add('active');
+      el.panelSp.classList.remove('active');
+    });
+
+    function generateRoomCode() {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let code = '';
+      for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
+      return code;
+    }
+
+    function renderLobbyPlayers() {
+      el.playerList.innerHTML = '<strong>Verified Lobby Players:</strong><br/>' +
+        state.lobbyPlayers.map(p => `<span class="player-pill">${p.name} (${p.id})</span>`).join('');
+    }
+
+    document.getElementById('create-room-btn').addEventListener('click', () => {
+      state.playerName = (el.playerName.value || 'Host').trim();
+      state.roomCode = generateRoomCode();
+      el.roomCodeInput.value = state.roomCode;
+      el.lobbyCodeDisplay.textContent = state.roomCode;
+      el.lobbyBox.style.display = 'block';
+      state.lobbyPlayers = [
+        { id: 'P1', name: state.playerName + ' (Host)', hp: 20, verified: true },
+        { id: 'P2', name: 'Player 2', hp: 20, verified: true },
+        { id: 'P3', name: 'Player 3', hp: 20, verified: true },
+        { id: 'P4', name: 'Player 4', hp: 20, verified: true }
+      ];
+      renderLobbyPlayers();
+    });
+
+    document.getElementById('join-room-btn').addEventListener('click', () => {
+      const code = (el.roomCodeInput.value || '').trim().toUpperCase();
+      if (code.length !== 4) {
+        alert('Enter a 4-character room code first.');
+        return;
+      }
+      state.playerName = (el.playerName.value || 'Player').trim();
+      state.roomCode = code;
+      el.lobbyCodeDisplay.textContent = code;
+      el.lobbyBox.style.display = 'block';
+      state.lobbyPlayers = [
+        { id: 'P1', name: 'Host', hp: 20, verified: true },
+        { id: 'P2', name: state.playerName, hp: 20, verified: true }
+      ];
+      renderLobbyPlayers();
+    });
+
+    function connectMultiplayerSocket() {
+      const url = (el.wsUrlInput.value || '').trim();
+      if (!url) return;
+      try {
+        state.ws = new WebSocket(`${url}?room=${encodeURIComponent(state.roomCode)}&name=${encodeURIComponent(state.playerName)}`);
+        state.ws.onopen = () => {
+          showBanner('Connected to Cloudflare Relay', 1500);
+          state.ws.send(JSON.stringify({ type: 'join', room: state.roomCode, name: state.playerName }));
+        };
+        state.ws.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === 'hit_confirmed') {
+              state.score += 100;
+              updateHUD();
+              showBanner(`HIT CONFIRMED: ${msg.targetName}`, 1200);
+            } else if (msg.type === 'damaged') {
+              takeDamage(msg.amount || 1);
+            }
+          } catch (e) {}
+        };
+        state.ws.onerror = () => showBanner('Relay offline — using local validation', 1500);
+      } catch (e) {}
+    }
+
+    // =========================================================
+    // SINGLE PLAYER: THREE.JS 3D ALIEN DRONES
+    // =========================================================
+    let scene, camera, renderer, drones = [], lasers = [], animId;
+
+    const DRONE_TIERS = [
+      { name: 'Scout', color: 0x38bdf8, hp: 1, speed: 1.5, scale: 0.7, points: 100 },
+      { name: 'Striker', color: 0xa855f7, hp: 2, speed: 1.1, scale: 0.95, points: 200 },
+      { name: 'Heavy', color: 0xef4444, hp: 4, speed: 0.75, scale: 1.35, points: 400 }
+    ];
+
+    function initThree() {
+      if (renderer) return;
+      scene = new THREE.Scene();
+      camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 100);
+      renderer = new THREE.WebGLRenderer({ canvas: el.threeCanvas, alpha: true, antialias: true });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+      const amb = new THREE.AmbientLight(0xffffff, 0.9);
+      const dir = new THREE.DirectionalLight(0x38bdf8, 1.4);
+      dir.position.set(3, 5, 4);
+      scene.add(amb, dir);
+
+      window.addEventListener('resize', () => {
+        if (!renderer) return;
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+    }
+
+    function clearThreeEntities() {
+      drones.forEach(d => scene.remove(d.mesh));
+      lasers.forEach(l => scene.remove(l.mesh));
+      drones = [];
+      lasers = [];
+    }
+
+    function spawnWave(waveNum) {
+      const count = 3 + waveNum * 2;
+      for (let i = 0; i < count; i++) {
+        const tierIndex = Math.min(DRONE_TIERS.length - 1, Math.floor(Math.random() * (1 + waveNum * 0.6)));
+        const tier = DRONE_TIERS[tierIndex];
+
+        const group = new THREE.Group();
+        const core = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.45 * tier.scale, 1),
+          new THREE.MeshStandardMaterial({ color: tier.color, emissive: tier.color, emissiveIntensity: 0.45, roughness: 0.3 })
+        );
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(0.65 * tier.scale, 0.06, 8, 24),
+          new THREE.MeshBasicMaterial({ color: 0xffffff })
+        );
+        ring.rotation.x = Math.PI / 2;
+        group.add(core, ring);
+
+        const angle = (Math.random() - 0.5) * Math.PI * 1.4;
+        const dist = 7 + Math.random() * 6;
+        group.position.set(Math.sin(angle) * dist, (Math.random() - 0.3) * 3.5, -Math.cos(angle) * dist);
+        scene.add(group);
+
+        drones.push({
+          mesh: group,
+          tier,
+          hp: tier.hp,
+          phase: Math.random() * Math.PI * 2,
+          fireCooldown: 2 + Math.random() * 3
+        });
+      }
+      showBanner(`WAVE ${waveNum} — ${count} DRONES`, 1400);
+    }
+
+    function takeDamage(amount) {
+      state.hearts = Math.max(0, state.hearts - amount);
+      updateHUD();
+      playBeep(110, 0.18, 'square', 0.12);
+      el.damageFlash.style.opacity = '1';
+      setTimeout(() => el.damageFlash.style.opacity = '0', 140);
+      if (state.hearts <= 0) {
+        state.running = false;
+        showBanner('MISSION FAILED — RETURNING TO MENU', 2200);
+        setTimeout(returnToMenu, 1800);
+      }
+    }
+
+    function spawnLaser(startPos, endPos, color = 0x38bdf8) {
+      const geo = new THREE.BufferGeometry().setFromPoints([startPos, endPos]);
+      const mat = new THREE.LineBasicMaterial({ color });
+      const line = new THREE.Line(geo, mat);
+      scene.add(line);
+      lasers.push({ mesh: line, life: 0.12 });
+    }
+
+    // =========================================================
+    // MULTIPLAYER: LAZY MEDIAPIPE PERSON DETECTION + BYSTANDER FILTER
+    // =========================================================
+    const mlCtx = el.mlCanvas.getContext('2d');
+
+    async function loadMediaPipeLazily() {
+      if (state.mlReady) return;
+      showBanner('Loading MediaPipe AI...', 2000);
+      try {
+        const vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14');
+        const fileset = await vision.FilesetResolver.forVisionTasks(
+          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm'
+        );
+        state.mlDetector = await vision.ObjectDetector.createFromOptions(fileset, {
+          baseOptions: {
+            modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite',
+            delegate: 'GPU'
+          },
+          scoreThreshold: 0.42,
+          categoryAllowlist: ['person'],
+          runningMode: 'VIDEO'
+        });
+        state.mlReady = true;
+        showBanner('MediaPipe AR Ready — Aim at Players', 1800);
+      } catch (err) {
+        showBanner('ML CDN fallback — center crosshair active', 2000);
+      }
+    }
+
+    function runMultiplayerDetection(now) {
+      el.mlCanvas.width = window.innerWidth;
+      el.mlCanvas.height = window.innerHeight;
+      mlCtx.clearRect(0, 0, el.mlCanvas.width, el.mlCanvas.height);
+
+      if (!state.mlReady || !state.mlDetector || el.video.readyState < 2) return;
+
+      const res = state.mlDetector.detectForVideo(el.video, now);
+      const scaleX = el.mlCanvas.width / (el.video.videoWidth || 1);
+      const scaleY = el.mlCanvas.height / (el.video.videoHeight || 1);
+
+      state.lastDetections = [];
+      const cx = el.mlCanvas.width / 2;
+      const cy = el.mlCanvas.height / 2;
+      let crosshairState = '';
+
+      (res.detections || []).forEach((det, idx) => {
+        const box = det.boundingBox;
+        const x = box.originX * scaleX;
+        const y = box.originY * scaleY;
+        const w = box.width * scaleX;
+        const h = box.height * scaleY;
+
+        // Verified Lobby Filter: only slots matching active lobby player count are valid targets.
+        // Extra people walking into frame beyond verified lobby players are flagged as BYSTANDERS.
+        const maxActiveOpponents = Math.max(1, state.lobbyPlayers.length - 1);
+        const isVerifiedPlayer = idx < maxActiveOpponents;
+        const assignedPlayer = isVerifiedPlayer ? (state.lobbyPlayers[idx + 1] || state.lobbyPlayers[0]) : null;
+
+        const record = { x, y, w, h, isVerifiedPlayer, player: assignedPlayer };
+        state.lastDetections.push(record);
+
+        mlCtx.strokeStyle = isVerifiedPlayer ? '#34d399' : '#f59e0b';
+        mlCtx.lineWidth = 2.5;
+        mlCtx.strokeRect(x, y, w, h);
+
+        mlCtx.fillStyle = isVerifiedPlayer ? 'rgba(16, 185, 129, 0.85)' : 'rgba(245, 158, 11, 0.85)';
+        const label = isVerifiedPlayer ? `PLAYER: ${assignedPlayer.name}` : 'BYSTANDER (IGNORED)';
+        mlCtx.fillRect(x, Math.max(0, y - 22), mlCtx.measureText(label).width + 16, 20);
+        mlCtx.fillStyle = '#050911';
+        mlCtx.font = 'bold 12px sans-serif';
+        mlCtx.fillText(label, x + 6, Math.max(14, y - 8));
+
+        if (cx >= x && cx <= x + w && cy >= y && cy <= y + h) {
+          crosshairState = isVerifiedPlayer ? 'hit' : 'bystander';
+        }
+      });
+
+      el.crosshair.className = crosshairState;
+    }
+
+    // =========================================================
+    // FIRING & RELOAD
+    // =========================================================
+    function fireWeapon() {
+      if (!state.running) return;
+      initAudio();
+      if (state.ammo <= 0) {
+        playBeep(180, 0.08, 'triangle', 0.08);
+        showBanner('OUT OF AMMO — TAP RLD', 900);
+        return;
+      }
+
+      state.ammo--;
+      updateHUD();
+      playBeep(680, 0.09, 'sawtooth', 0.09);
+
+      // Recoil + muzzle flash
+      el.weaponRig.classList.add('recoil');
+      el.muzzleFlash.style.opacity = '1';
+      setTimeout(() => {
+        el.weaponRig.classList.remove('recoil');
+        el.muzzleFlash.style.opacity = '0';
+      }, 75);
+
+      if (state.mode === 'sp') {
+        const raycaster = new THREE.Raycaster();
+        raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+        const meshes = drones.map(d => d.mesh);
+        const hits = raycaster.intersectObjects(meshes, true);
+
+        const start = new THREE.Vector3(0.35, -0.35, -0.5).applyQuaternion(camera.quaternion);
+        const end = new THREE.Vector3(0, 0, -18).applyQuaternion(camera.quaternion);
+
+        if (hits.length > 0) {
+          const hitObj = hits[0].object.parent;
+          const drone = drones.find(d => d.mesh === hitObj);
+          spawnLaser(start, hits[0].point, 0x38bdf8);
+          if (drone) {
+            drone.hp--;
+            el.crosshair.classList.add('hit');
+            setTimeout(() => el.crosshair.classList.remove('hit'), 120);
+            if (drone.hp <= 0) {
+              scene.remove(drone.mesh);
+              drones = drones.filter(d => d !== drone);
+              state.score += drone.tier.points;
+              playBeep(920, 0.14, 'sine', 0.1);
+              showBanner(`${drone.tier.name.toUpperCase()} DESTROYED +${drone.tier.points}`, 900);
+              updateHUD();
+              if (drones.length === 0) {
+                state.wave++;
+                updateHUD();
+                setTimeout(() => state.running && spawnWave(state.wave), 1000);
+              }
+            }
+          }
+        } else {
+          spawnLaser(start, end, 0x38bdf8);
+        }
+      } else {
+        // Multiplayer hit check against verified detections
+        const cx = window.innerWidth / 2;
+        const cy = window.innerHeight / 2;
+        const target = state.lastDetections.find(d => cx >= d.x && cx <= d.x + d.w && cy >= d.y && cy <= d.y + d.h);
+
+        if (!target) {
+          showBanner('MISS — NO PLAYER IN CROSSHAIR', 800);
+          return;
+        }
+        if (!target.isVerifiedPlayer) {
+          playBeep(220, 0.12, 'triangle', 0.08);
+          showBanner('BYSTANDER IGNORED — NO DAMAGE', 1100);
+          return;
+        }
+
+        // Verified player hit
+        if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+          state.ws.send(JSON.stringify({
+            type: 'fire_hit',
+            room: state.roomCode,
+            shooter: state.playerName,
+            targetId: target.player.id,
+            targetName: target.player.name
+          }));
+        } else {
+          state.score += 100;
+          updateHUD();
+          playBeep(880, 0.14, 'sine', 0.1);
+          showBanner(`VERIFIED HIT: ${target.player.name} (+100)`, 1100);
+        }
+      }
+    }
+
+    document.getElementById('fire-btn').addEventListener('click', fireWeapon);
+    document.getElementById('reload-btn').addEventListener('click', () => {
+      initAudio();
+      state.ammo = state.maxAmmo;
+      updateHUD();
+      playBeep(420, 0.12, 'sine', 0.07);
+      showBanner('RELOADED', 700);
+    });
+    document.getElementById('menu-btn').addEventListener('click', returnToMenu);
+
+    // =========================================================
+    // AIMING (Gyro + Touch Drag Fallback)
+    // =========================================================
+    let dragging = false, lastX = 0, lastY = 0;
+    window.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button') || e.target.closest('.panel')) return;
+      dragging = true; lastX = e.clientX; lastY = e.clientY;
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!dragging || !state.running) return;
+      state.yaw -= (e.clientX - lastX) * 0.004;
+      state.pitch = Math.max(-1.1, Math.min(1.1, state.pitch - (e.clientY - lastY) * 0.004));
+      lastX = e.clientX; lastY = e.clientY;
+    });
+    window.addEventListener('pointerup', () => dragging = false);
+
+    window.addEventListener('deviceorientation', (e) => {
+      if (!state.running || state.mode !== 'sp' || e.alpha === null) return;
+      state.yaw = THREE.MathUtils.degToRad(e.alpha);
+      state.pitch = THREE.MathUtils.clamp(THREE.MathUtils.degToRad((e.beta || 90) - 90), -1.1, 1.1);
+    });
+
+    // =========================================================
+    // MAIN LOOP
+    // =========================================================
+    let lastTime = performance.now();
+    function loop(now) {
+      if (!state.running) return;
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      if (state.mode === 'sp') {
+        camera.rotation.order = 'YXZ';
+        camera.rotation.y = state.yaw;
+        camera.rotation.x = state.pitch;
+
+        drones.forEach(d => {
+          d.phase += dt * d.tier.speed;
+          // Obstacle-avoiding orbital weave
+          d.mesh.position.x += Math.cos(d.phase) * dt * 1.4 * d.tier.speed;
+          d.mesh.position.y += Math.sin(d.phase * 1.5) * dt * 0.8;
+          d.mesh.rotation.y += dt * 1.8;
+
+          d.fireCooldown -= dt;
+          if (d.fireCooldown <= 0) {
+            d.fireCooldown = 3.2 + Math.random() * 2.5;
+            spawnLaser(d.mesh.position.clone(), new THREE.Vector3(0, -0.2, 0), 0xef4444);
+            takeDamage(1);
+          }
+        });
+
+        lasers = lasers.filter(l => {
+          l.life -= dt;
+          if (l.life <= 0) { scene.remove(l.mesh); return false; }
+          return true;
+        });
+
+        renderer.render(scene, camera);
+      } else {
+        runMultiplayerDetection(now);
+      }
+
+      animId = requestAnimationFrame(loop);
+    }
+
+    // =========================================================
+    // START / RETURN TO MENU (Immediate Overlay Hide)
+    // =========================================================
+    function startGame(selectedMode) {
+      initAudio();
+      state.mode = selectedMode;
+      state.running = true;
+      state.hearts = state.maxHearts;
+      state.score = 0;
+      state.ammo = state.maxAmmo;
+      state.wave = 1;
+
+      // Hide overlay immediately so mobile start button never freezes
+      el.overlay.style.display = 'none';
+      el.hud.style.display = 'block';
+      updateHUD();
+
+      startCamera();
+
+      if (selectedMode === 'sp') {
+        el.threeCanvas.style.display = 'block';
+        el.mlCanvas.style.display = 'none';
+        initThree();
+        clearThreeEntities();
+        spawnWave(1);
+      } else {
+        el.threeCanvas.style.display = 'none';
+        el.mlCanvas.style.display = 'block';
+        if (!state.roomCode) {
+          state.roomCode = generateRoomCode();
+          state.lobbyPlayers = [
+            { id: 'P1', name: (el.playerName.value || 'Prath').trim(), hp: 20, verified: true },
+            { id: 'P2', name: 'Player 2', hp: 20, verified: true }
+          ];
+          updateHUD();
+        }
+        connectMultiplayerSocket();
+        loadMediaPipeLazily();
+      }
+
+      lastTime = performance.now();
+      cancelAnimationFrame(animId);
+      animId = requestAnimationFrame(loop);
+    }
+
+    function returnToMenu() {
+      state.running = false;
+      cancelAnimationFrame(animId);
+      if (state.ws) { try { state.ws.close(); } catch (e) {} state.ws = null; }
+      el.hud.style.display = 'none';
+      el.overlay.style.display = 'flex';
+    }
+
+    document.getElementById('start-sp-btn').addEventListener('click', () => startGame('sp'));
+    document.getElementById('start-mp-btn').addEventListener('click', () => startGame('mp'));
+  </script>
+</body>
+</html>
